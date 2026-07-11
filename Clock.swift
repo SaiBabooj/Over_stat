@@ -2,220 +2,306 @@ import Cocoa
 import SpriteKit
 
 let GRAVITY: CGFloat = 9.8 * 4
-let MAX_PULL: CGFloat = 180
-let LAUNCH_MULT: CGFloat = 4.5
+let MAX_PULL: CGFloat = 160
+let LAUNCH_MULT: CGFloat = 4
 
-// MARK: - Game Scene
 class GameScene: SKScene {
-    var slingshotPos: CGPoint = .zero
+    let slingshotPos = CGPoint(x: 120, y: 70)
     var score = 0
     var scoreLabel: SKLabelNode?
     var isDragging = false
-    var projectile: SKNode?
-    var trajectoryLine: SKShapeNode?
-    var pullDot: SKShapeNode?
+    var pullPos = CGPoint.zero
+    var trajectory: SKShapeNode?
+    var band1: SKShapeNode?
+    var band2: SKShapeNode?
+    var aim: SKShapeNode?
     var targets: [SKNode] = []
-    var ammoLabel: SKLabelNode?
     var ammo = 5
+    var ammoLabel: SKLabelNode?
     var gameEnded = false
     var gameCallback: ((String) -> Void)?
+    var winLayer: SKNode?
 
     override func didMove(to view: SKView) {
-        backgroundColor = NSColor.clear
+        backgroundColor = .clear
         scaleMode = .resizeFill
-        slingshotPos = CGPoint(x: 130, y: 80)
         physicsWorld.gravity = CGVector(dx: 0, dy: -GRAVITY)
-        setupBoundaries()
-        setupSlingshot()
-        setupUI()
-        spawnTargets()
+        physicsBody = SKPhysicsBody(edgeLoopFrom: CGRect(x: 0, y: -10, width: size.width, height: size.height + 20))
+        physicsBody?.friction = 0.4
+        physicsBody?.restitution = 0.3
+        buildSlingshot()
+        buildUI()
+        buildTargets()
     }
 
-    func setupBoundaries() {
-        let wallBody = SKPhysicsBody(edgeLoopFrom: CGRect(x: 0, y: -20, width: size.width, height: size.height + 40))
-        wallBody.friction = 0.4
-        wallBody.restitution = 0.35
-        let wallNode = SKNode()
-        wallNode.physicsBody = wallBody
-        addChild(wallNode)
+    func scenePoint(_ event: NSEvent) -> CGPoint {
+        let ml = NSEvent.mouseLocation
+        let wf = (view?.window?.frame)!
+        return CGPoint(x: ml.x - wf.minX, y: ml.y - wf.minY)
     }
 
-    func setupSlingshot() {
-        for i in 0..<3 {
-            let ring = SKShapeNode(circleOfRadius: 28 - CGFloat(i * 7))
+    func buildSlingshot() {
+        let dot = SKShapeNode(circleOfRadius: 4)
+        dot.fillColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1)
+        dot.strokeColor = .clear
+        dot.position = slingshotPos
+        dot.zPosition = 10
+        addChild(dot)
+
+        for r: CGFloat in [24, 16, 8] {
+            let ring = SKShapeNode(circleOfRadius: r)
             ring.position = slingshotPos
-            ring.strokeColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1 - CGFloat(i) * 0.25)
+            ring.strokeColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.4 + (r / 40))
             ring.fillColor = .clear
             ring.lineWidth = 1.5
-            ring.glowWidth = 2
+            ring.zPosition = 9
             addChild(ring)
         }
     }
 
-    func setupUI() {
-        let header = SKShapeNode(rect: CGRect(x: 0, y: size.height - 50, width: size.width, height: 50))
-        header.fillColor = NSColor.black.withAlphaComponent(0.5)
-        header.strokeColor = .clear
-        addChild(header)
+    func buildUI() {
+        let bar = SKShapeNode(rect: CGRect(x: 0, y: size.height - 40, width: size.width, height: 40))
+        bar.fillColor = NSColor.black.withAlphaComponent(0.5)
+        bar.strokeColor = .clear
+        bar.zPosition = 100
+        addChild(bar)
 
         scoreLabel = SKLabelNode(text: "Score: 0")
-        scoreLabel?.position = CGPoint(x: 120, y: size.height - 32)
+        scoreLabel?.position = CGPoint(x: 110, y: size.height - 26)
         scoreLabel?.fontName = "Menlo-Bold"
-        scoreLabel?.fontSize = 18
+        scoreLabel?.fontSize = 16
         scoreLabel?.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1)
+        scoreLabel?.zPosition = 101
         addChild(scoreLabel!)
 
-        ammoLabel = SKLabelNode(text: "Balls: \(ammo)")
-        ammoLabel?.position = CGPoint(x: size.width - 120, y: size.height - 32)
+        ammoLabel = SKLabelNode(text: "\u{25CF} \u{25CF} \u{25CF} \u{25CF} \u{25CF}")
+        ammoLabel?.position = CGPoint(x: size.width - 130, y: size.height - 26)
         ammoLabel?.fontName = "Menlo-Bold"
-        ammoLabel?.fontSize = 18
+        ammoLabel?.fontSize = 14
         ammoLabel?.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1)
+        ammoLabel?.zPosition = 101
         addChild(ammoLabel!)
 
-        let hint = SKLabelNode(text: "[⌘G] exit  •  [R] restart")
-        hint.position = CGPoint(x: size.width / 2, y: size.height - 32)
-        hint.fontName = "Menlo"
-        hint.fontSize = 11
-        hint.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.4)
-        addChild(hint)
+        let h = SKLabelNode(text: "[R] restart  [\u{2318}G] exit")
+        h.position = CGPoint(x: size.width / 2, y: size.height - 26)
+        h.fontName = "Menlo"
+        h.fontSize = 11
+        h.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.35)
+        h.zPosition = 101
+        addChild(h)
     }
 
-    func spawnTargets() {
-        targets.forEach { $0.removeFromParent() }
-        targets = []
-        let count = Int.random(in: 5...9)
-
+    func buildTargets() {
         let colors: [NSColor] = [
             NSColor(red: 1, green: 0.2, blue: 0.2, alpha: 1),
             NSColor(red: 1, green: 0.6, blue: 0, alpha: 1),
             NSColor(red: 0.2, green: 0.6, blue: 1, alpha: 1),
             NSColor(red: 1, green: 0.9, blue: 0, alpha: 1),
-            NSColor(red: 0.8, green: 0.2, blue: 1, alpha: 1),
+            NSColor(red: 0, green: 1, blue: 0.25, alpha: 1),
         ]
+        let patterns = [
+            [(0,0,28,28)],  // single
+            [(0,0,28,28),(0,30,28,28)],  // stack of 2
+            [(0,0,28,28),(0,30,28,28),(0,60,28,28)],  // stack of 3
+            [(0,0,28,28),(0,30,28,28),(-20,60,28,28),(20,60,28,28)],  // pyramid
+            [(-20,0,24,24),(20,0,24,24),(0,28,24,24)],  // triangle
+            [(0,0,28,28),(-30,0,24,24),(30,0,24,24),(0,30,24,24)],  // cross
+        ]
+        let spacing: CGFloat = 90
+        let startX: CGFloat = size.width * 0.4
+        let groundY: CGFloat = 30
+        var col = 0
 
-        for i in 0..<count {
-            let x = CGFloat.random(in: size.width * 0.3...size.width * 0.85)
-            let y = CGFloat.random(in: 60...size.height * 0.6)
-            let w = CGFloat.random(in: 18...35)
-            let h = CGFloat.random(in: 18...35)
-            let color = colors[i % colors.count]
-
-            let rect = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
-            let box = SKShapeNode(rect: rect, cornerRadius: 3)
-            box.position = CGPoint(x: x, y: y)
-            box.fillColor = color.withAlphaComponent(0.6)
-            box.strokeColor = color
-            box.lineWidth = 1.5
-            box.physicsBody = SKPhysicsBody(rectangleOf: CGSize(width: w, height: h))
-            box.physicsBody?.restitution = 0.25
-            box.physicsBody?.friction = 0.6
-            box.physicsBody?.mass = 0.5 + CGFloat.random(in: 0...1)
-            addChild(box)
-            targets.append(box)
+        for _ in 0..<4 {
+            let pat = patterns.randomElement()!
+            let baseX = startX + CGFloat(col) * spacing + CGFloat.random(in: -15...15)
+            let baseY = groundY
+            let c = colors.randomElement()!
+            for (rx, ry, w, h) in pat {
+                let rect = CGRect(x: -w/2, y: -h/2, width: w, height: h)
+                let box = SKShapeNode(rect: rect, cornerRadius: 2)
+                box.position = CGPoint(x: baseX + CGFloat(rx), y: baseY + CGFloat(ry))
+                box.fillColor = c.withAlphaComponent(0.55)
+                box.strokeColor = c
+                box.lineWidth = 1.2
+                box.physicsBody = SKPhysicsBody(rectangleOf: CGSize(width: w-2, height: h-2))
+                box.physicsBody?.restitution = 0.2
+                box.physicsBody?.friction = 0.7
+                box.physicsBody?.mass = 0.6
+                box.physicsBody?.linearDamping = 0.1
+                addChild(box)
+                targets.append(box)
+            }
+            col += 1
         }
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let pos = event.location(in: self)
-        if distance(pos, slingshotPos) < 80 && ammo > 0 {
-            isDragging = true
-            pullDot = SKShapeNode(circleOfRadius: 8)
-            pullDot?.fillColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1)
-            pullDot?.strokeColor = .clear
-            addChild(pullDot!)
+    func handleMouseDown(_ event: NSEvent) {
+        let pos = scenePoint(event)
+        guard distance(pos, slingshotPos) < 60, ammo > 0, !gameEnded else { return }
+        isDragging = true
+        pullPos = pos
 
-            trajectoryLine = SKShapeNode()
-            trajectoryLine?.strokeColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.35)
-            trajectoryLine?.lineWidth = 1.5
-            addChild(trajectoryLine!)
-        }
+        aim = SKShapeNode(circleOfRadius: 10)
+        aim!.fillColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.4)
+        aim!.strokeColor = .clear
+        aim!.zPosition = 50
+        addChild(aim!)
+
+        trajectory = SKShapeNode()
+        trajectory!.strokeColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.25)
+        trajectory!.lineWidth = 1
+        trajectory!.zPosition = 5
+        addChild(trajectory!)
+
+        band1 = SKShapeNode()
+        band1!.strokeColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.35)
+        band1!.lineWidth = 2.5
+        band1!.zPosition = 11
+        addChild(band1!)
+
+        band2 = SKShapeNode()
+        band2!.strokeColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.35)
+        band2!.lineWidth = 2.5
+        band2!.zPosition = 11
+        addChild(band2!)
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    func handleMouseDrag(_ event: NSEvent) {
         guard isDragging else { return }
-        let pos = event.location(in: self)
-        let dx = slingshotPos.x - pos.x
-        let dy = slingshotPos.y - pos.y
-        let dist = min(sqrt(dx * dx + dy * dy), MAX_PULL)
+        pullPos = scenePoint(event)
 
-        let nx = dx / max(sqrt(dx * dx + dy * dy), 1)
-        let ny = dy / max(sqrt(dx * dx + dy * dy), 1)
+        let dx = slingshotPos.x - pullPos.x
+        let dy = slingshotPos.y - pullPos.y
+        let dist = min(sqrt(dx*dx + dy*dy), MAX_PULL)
+        if dist < 1 { return }
+        let nx = dx / sqrt(dx*dx + dy*dy)
+        let ny = dy / sqrt(dx*dx + dy*dy)
 
-        pullDot?.position = CGPoint(x: slingshotPos.x - nx * dist, y: slingshotPos.y - ny * dist)
+        aim?.position = CGPoint(x: slingshotPos.x - nx * dist, y: slingshotPos.y - ny * dist)
 
-        let launchX = nx * dist * LAUNCH_MULT
-        let launchY = ny * dist * LAUNCH_MULT
+        let b1 = CGMutablePath()
+        b1.move(to: CGPoint(x: slingshotPos.x - 8, y: slingshotPos.y - 4))
+        b1.addLine(to: CGPoint(x: slingshotPos.x - nx * dist, y: slingshotPos.y - ny * dist))
+        band1?.path = b1
 
-        let path = CGMutablePath()
+        let b2 = CGMutablePath()
+        b2.move(to: CGPoint(x: slingshotPos.x + 8, y: slingshotPos.y - 4))
+        b2.addLine(to: CGPoint(x: slingshotPos.x - nx * dist, y: slingshotPos.y - ny * dist))
+        band2?.path = b2
+
+        let lx = nx * dist * LAUNCH_MULT
+        let ly = ny * dist * LAUNCH_MULT
+        let tp = CGMutablePath()
         var px = slingshotPos.x
         var py = slingshotPos.y
-        var vx = launchX
-        var vy = launchY
-        path.move(to: CGPoint(x: px, y: py))
-        for _ in 0..<40 {
-            vy -= GRAVITY * 0.025
-            vx *= 0.98
-            px += vx * 0.025
-            py += vy * 0.025
-            if py < 0 { break }
-            path.addLine(to: CGPoint(x: px, y: py))
+        var vx = lx
+        var vy = ly
+        tp.move(to: CGPoint(x: px, y: py))
+        for _ in 0..<35 {
+            vy -= GRAVITY * 0.028
+            vx *= 0.97
+            px += vx * 0.028
+            py += vy * 0.028
+            if py < 5 { break }
+            tp.addLine(to: CGPoint(x: px, y: py))
         }
-        trajectoryLine?.path = path
+        trajectory?.path = tp
     }
 
-    override func mouseUp(with event: NSEvent) {
+    func handleMouseUp(_ event: NSEvent) {
         guard isDragging else { return }
         isDragging = false
-        pullDot?.removeFromParent()
-        pullDot = nil
-        trajectoryLine?.removeFromParent()
-        trajectoryLine = nil
 
-        let pos = event.location(in: self)
+        aim?.removeFromParent(); aim = nil
+        trajectory?.removeFromParent(); trajectory = nil
+        band1?.removeFromParent(); band1 = nil
+        band2?.removeFromParent(); band2 = nil
+
+        let pos = scenePoint(event)
         let dx = slingshotPos.x - pos.x
         let dy = slingshotPos.y - pos.y
-        let dist = min(sqrt(dx * dx + dy * dy), MAX_PULL)
-        let nx = dx / max(sqrt(dx * dx + dy * dy), 1)
-        let ny = dy / max(sqrt(dx * dx + dy * dy), 1)
+        let dist = min(sqrt(dx*dx + dy*dy), MAX_PULL)
+        guard dist > 15 else { return }
+        let nx = dx / max(sqrt(dx*dx + dy*dy), 1)
+        let ny = dy / max(sqrt(dx*dx + dy*dy), 1)
 
-        if dist < 15 { return }
-
-        let ball = SKShapeNode(circleOfRadius: 10)
+        let ball = SKShapeNode(circleOfRadius: 9)
         ball.fillColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1)
-        ball.strokeColor = NSColor(red: 0.3, green: 1, blue: 0.5, alpha: 0.5)
+        ball.strokeColor = NSColor(red: 0.3, green: 1, blue: 0.5, alpha: 0.4)
         ball.lineWidth = 1
-        ball.glowWidth = 3
+        ball.glowWidth = 4
         ball.position = slingshotPos
-        ball.physicsBody = SKPhysicsBody(circleOfRadius: 10)
-        ball.physicsBody?.restitution = 0.45
+        ball.zPosition = 20
+        ball.physicsBody = SKPhysicsBody(circleOfRadius: 9)
+        ball.physicsBody?.restitution = 0.4
         ball.physicsBody?.friction = 0.3
-        ball.physicsBody?.mass = 0.4
-        ball.physicsBody?.linearDamping = 0.1
+        ball.physicsBody?.mass = 0.5
+        ball.physicsBody?.linearDamping = 0.05
         addChild(ball)
-
         ball.physicsBody?.applyImpulse(CGVector(dx: nx * dist * LAUNCH_MULT,
                                                 dy: ny * dist * LAUNCH_MULT))
-        projectile = ball
 
         ammo -= 1
-        ammoLabel?.text = "Balls: \(ammo)"
+        updateAmmo()
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-            ball.removeFromParent()
+        run(SKAction.sequence([
+            .wait(forDuration: 6),
+            .run { ball.removeFromParent() }
+        ]))
+    }
+
+    func updateAmmo() {
+        let filled = String(repeating: "\u{25CF} ", count: ammo)
+        let empty = String(repeating: "\u{25CB} ", count: 5 - ammo)
+        ammoLabel?.text = filled + empty
+    }
+
+    func spawnExplosion(at pos: CGPoint) {
+        for _ in 0..<12 {
+            let p = SKShapeNode(circleOfRadius: CGFloat.random(in: 2...4))
+            p.fillColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.7)
+            p.strokeColor = .clear
+            p.position = pos
+            p.zPosition = 30
+            p.physicsBody = SKPhysicsBody(circleOfRadius: p.frame.width / 2)
+            p.physicsBody?.mass = 0.05
+            p.physicsBody?.restitution = 0.6
+            let angle = CGFloat.random(in: 0...(2 * .pi))
+            let speed = CGFloat.random(in: 80...200)
+            p.physicsBody?.applyImpulse(CGVector(dx: cos(angle) * speed, dy: sin(angle) * speed))
+            addChild(p)
+            run(.sequence([.wait(forDuration: 1.5), .run { p.removeFromParent() }]))
         }
+    }
+
+    func scorePopup(_ txt: String, at pos: CGPoint) {
+        let l = SKLabelNode(text: txt)
+        l.fontName = "Menlo-Bold"
+        l.fontSize = 20
+        l.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1)
+        l.position = pos
+        l.zPosition = 50
+        addChild(l)
+        run(.sequence([
+            .group([.moveBy(x: 0, y: 40, duration: 0.6), .fadeOut(withDuration: 0.6)]),
+            .run { l.removeFromParent() }
+        ]))
     }
 
     override func update(_ current: TimeInterval) {
-        var destroyed: [SKNode] = []
+        var hit: [SKNode] = []
         for t in targets {
-            guard let body = t.physicsBody else { continue }
-            let speed = sqrt(body.velocity.dx * body.velocity.dx + body.velocity.dy * body.velocity.dy)
-            if speed > 150 || t.position.x < -60 || t.position.y < -60 ||
-               t.position.x > size.width + 60 || t.position.y > size.height + 60 {
-                destroyed.append(t)
+            guard let b = t.physicsBody else { continue }
+            let s = sqrt(b.velocity.dx * b.velocity.dx + b.velocity.dy * b.velocity.dy)
+            if s > 120 || t.position.x < -80 || t.position.y < -80 ||
+               t.position.x > size.width + 80 || t.position.y > size.height + 80 {
+                hit.append(t)
+                spawnExplosion(at: t.position)
+                scorePopup("+10", at: t.position)
             }
         }
-        for t in destroyed {
+        for t in hit {
             t.removeFromParent()
             targets.removeAll { $0 == t }
             score += 10
@@ -225,22 +311,24 @@ class GameScene: SKScene {
 
     override func didSimulatePhysics() {
         guard !gameEnded else { return }
-        if ammo <= 0 && targets.allSatisfy({
-            guard let b = $0.physicsBody else { return true }
-            return sqrt(b.velocity.dx * b.velocity.dx + b.velocity.dy * b.velocity.dy) < 20
-        }) {
-            gameEnded = true
-            let remaining = targets.filter { $0.parent != nil }
-            if remaining.isEmpty {
-                gameCallback?("win")
-            } else {
-                gameCallback?("lose")
+        if ammo == 0 {
+            let moving = targets.filter {
+                guard let b = $0.physicsBody else { return false }
+                return sqrt(b.velocity.dx * b.velocity.dx + b.velocity.dy * b.velocity.dy) > 30
+            }
+            if moving.isEmpty {
+                gameEnded = true
+                let remaining = targets.filter { $0.parent != nil }
+                gameCallback?(remaining.isEmpty ? "win" : "lose")
             }
         }
     }
+
+    override func mouseDown(with event: NSEvent) { handleMouseDown(event) }
+    override func mouseDragged(with event: NSEvent) { handleMouseDrag(event) }
+    override func mouseUp(with event: NSEvent) { handleMouseUp(event) }
 }
 
-// MARK: - Clock Window
 class ClockWindow: NSWindow {
     var dragStart: NSPoint?
     var windowStart: NSPoint?
@@ -259,10 +347,10 @@ class ClockWindow: NSWindow {
     override func rightMouseDown(with event: NSEvent) {
         guard !gameMode else { return }
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Game (⌘G)", action: #selector(launchGame), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Hide (⌘V)", action: #selector(toggleHide), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Game (\u{2318}G)", action: #selector(launchGame), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Hide (\u{2318}V)", action: #selector(toggleHide), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Quit (⌘Q)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit (\u{2318}Q)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         menu.popUp(positioning: nil, at: event.locationInWindow, in: contentView)
     }
 
@@ -277,51 +365,48 @@ class ClockWindow: NSWindow {
         gameMode = true
         physicsTimer?.invalidate()
         physicsTimer = nil
-
-        if let app = NSApp.delegate as? AppDelegate {
-            app.enterGameMode()
-        }
+        (NSApp.delegate as? AppDelegate)?.enterGameMode()
     }
 
     func exitGame() {
         gameMode = false
-        if let app = NSApp.delegate as? AppDelegate {
-            app.exitGameMode()
-        }
+        (NSApp.delegate as? AppDelegate)?.exitGameMode()
     }
 
-    override func mouseDown(with event: NSEvent) { handleMouseDown(event) }
-    override func mouseDragged(with event: NSEvent) { handleMouseDrag(event) }
-    override func mouseUp(with event: NSEvent) { handleMouseUp(event) }
+    override func mouseDown(with event: NSEvent) {
+        if gameMode, let s = (NSApp.delegate as? AppDelegate)?.gameScene { s.mouseDown(with: event) }
+        else { clockMouseDown(event) }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        if gameMode, let s = (NSApp.delegate as? AppDelegate)?.gameScene { s.mouseDragged(with: event) }
+        else { clockMouseDrag(event) }
+    }
+    override func mouseUp(with event: NSEvent) {
+        if gameMode, let s = (NSApp.delegate as? AppDelegate)?.gameScene { s.mouseUp(with: event) }
+        else { clockMouseUp(event) }
+    }
 
-    func handleMouseDown(_ event: NSEvent) {
-        guard !gameMode else { return }
+    func clockMouseDown(_ event: NSEvent) {
         dragging = true
-        physicsTimer?.invalidate()
-        physicsTimer = nil
+        physicsTimer?.invalidate(); physicsTimer = nil
         velX = 0; velY = 0
         let sp = NSEvent.mouseLocation
-        dragStart = sp
-        windowStart = frame.origin
-        lastDrag = sp
-        lastDragTime = Date()
+        dragStart = sp; windowStart = frame.origin; lastDrag = sp; lastDragTime = Date()
     }
 
-    func handleMouseDrag(_ event: NSEvent) {
-        guard !gameMode, let start = dragStart, let wStart = windowStart else { return }
+    func clockMouseDrag(_ event: NSEvent) {
+        guard let start = dragStart, let wStart = windowStart else { return }
         let sp = NSEvent.mouseLocation
         setFrameOrigin(NSPoint(x: wStart.x + sp.x - start.x, y: wStart.y + sp.y - start.y))
-        if let last = lastDrag, let lastTime = lastDragTime {
-            let dt = max(event.timestamp - lastTime.timeIntervalSince1970, 0.001)
+        if let last = lastDrag, let lt = lastDragTime {
+            let dt = max(event.timestamp - lt.timeIntervalSince1970, 0.001)
             velX = (sp.x - last.x) / CGFloat(dt * 60)
             velY = (sp.y - last.y) / CGFloat(dt * 60)
         }
-        lastDrag = sp
-        lastDragTime = Date(timeIntervalSince1970: event.timestamp)
+        lastDrag = sp; lastDragTime = Date(timeIntervalSince1970: event.timestamp)
     }
 
-    func handleMouseUp(_ event: NSEvent) {
-        guard !gameMode else { return }
+    func clockMouseUp(_ event: NSEvent) {
         dragging = false
         UserDefaults.standard.set(frame.origin.x, forKey: "clockX")
         UserDefaults.standard.set(frame.origin.y, forKey: "clockY")
@@ -332,39 +417,28 @@ class ClockWindow: NSWindow {
     func startPhysics() {
         let sf = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         let minX = sf.minX, maxX = sf.maxX - 160, minY = sf.minY, maxY = sf.maxY - 30
-
         physicsTimer = Timer.scheduledTimer(withTimeInterval: 0.016, repeats: true) { [weak self] t in
             guard let self = self, !self.dragging else { return }
-            let gravity: CGFloat = 0.6, bounce: CGFloat = 0.55, airDrag: CGFloat = 0.97
-            let groundFriction: CGFloat = 0.85, minVel: CGFloat = 0.3
-
-            self.velY += gravity
-            let speed = sqrt(self.velX * self.velX + self.velY * self.velY)
-            if speed > 0 {
-                if self.frame.origin.y > minY + 2 {
-                    self.velX *= airDrag; self.velY *= airDrag
-                } else {
-                    self.velX *= groundFriction; self.velY *= groundFriction
-                }
+            self.velY += 0.6
+            let spd = sqrt(self.velX * self.velX + self.velY * self.velY)
+            if spd > 0 {
+                if self.frame.origin.y > minY + 2 { self.velX *= 0.97; self.velY *= 0.97 }
+                else { self.velX *= 0.85; self.velY *= 0.85 }
             }
-
             var nx = self.frame.origin.x + self.velX
             var ny = self.frame.origin.y - self.velY
-            if nx < minX { nx = minX; self.velX = -self.velX * bounce }
-            if nx > maxX { nx = maxX; self.velX = -self.velX * bounce }
-            if ny < minY { ny = minY; self.velY = -self.velY * bounce; self.velX *= groundFriction }
-            if ny > maxY { ny = maxY; self.velY = -self.velY * bounce }
-
-            if abs(self.velY) < minVel && abs(self.velX) < minVel && abs(ny - minY) < 1 {
-                self.velX = 0; self.velY = 0
-                t.invalidate(); self.physicsTimer = nil
+            if nx < minX { nx = minX; self.velX = -self.velX * 0.55 }
+            if nx > maxX { nx = maxX; self.velX = -self.velX * 0.55 }
+            if ny < minY { ny = minY; self.velY = -self.velY * 0.55; self.velX *= 0.85 }
+            if ny > maxY { ny = maxY; self.velY = -self.velY * 0.55 }
+            if abs(self.velY) < 0.3 && abs(self.velX) < 0.3 && abs(ny - minY) < 1 {
+                self.velX = 0; self.velY = 0; t.invalidate(); self.physicsTimer = nil
             }
             self.setFrameOrigin(NSPoint(x: nx, y: ny))
         }
     }
 }
 
-// MARK: - App Delegate
 class AppDelegate: NSObject, NSApplicationDelegate {
     var window: ClockWindow!
     var label: NSTextField!
@@ -375,20 +449,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss"
-
         let defaults = UserDefaults.standard
-        let sx = defaults.double(forKey: "clockX")
-        let sy = defaults.double(forKey: "clockY")
+        let sx = defaults.double(forKey: "clockX"), sy = defaults.double(forKey: "clockY")
         let sf = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
 
         window = ClockWindow(contentRect: NSRect(
-            x: sx > 0 ? sx : sf.maxX - 170,
-            y: sy > 0 ? sy : sf.maxY - 36,
+            x: sx > 0 ? sx : sf.maxX - 170, y: sy > 0 ? sy : sf.maxY - 36,
             width: 160, height: 30
         ), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = false
+        window.backgroundColor = .clear; window.isOpaque = false; window.hasShadow = false
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
 
@@ -399,7 +468,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .foregroundColor: NSColor(red: 0, green: 1, blue: 0.25, alpha: 1),
             .paragraphStyle: para
         ]
-
         label = NSTextField(labelWithAttributedString: NSAttributedString(string: df.string(from: Date()), attributes: attrs))
         label.frame = NSRect(x: 0, y: 2, width: 160, height: 26)
         label.drawsBackground = false
@@ -413,96 +481,73 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
             if self.window.gameMode {
-                if event.keyCode == 5 && event.modifierFlags.contains(.command) {
-                    self.window.exitGame()
-                    return nil
-                }
-                if event.keyCode == 15 {
-                    self.restartGame()
-                    return nil
-                }
-                if event.keyCode == 12 && event.modifierFlags.contains(.command) {
-                    NSApplication.shared.terminate(nil)
-                    return nil
-                }
+                if event.keyCode == 5 && event.modifierFlags.contains(.command) { self.window.exitGame(); return nil }
+                if event.keyCode == 15 { self.restartGame(); return nil }
+                if event.keyCode == 12 && event.modifierFlags.contains(.command) { NSApp.terminate(nil); return nil }
                 return nil
             } else {
-                if event.keyCode == 9 && event.modifierFlags.contains(.command) {
-                    self.window.toggleHide()
-                    return nil
-                }
-                if event.keyCode == 5 && event.modifierFlags.contains(.command) {
-                    self.window.launchGame()
-                    return nil
-                }
-                if event.keyCode == 12 && event.modifierFlags.contains(.command) {
-                    NSApplication.shared.terminate(nil)
-                    return nil
-                }
+                if event.keyCode == 9 && event.modifierFlags.contains(.command) { self.window.toggleHide(); return nil }
+                if event.keyCode == 5 && event.modifierFlags.contains(.command) { self.window.launchGame(); return nil }
+                if event.keyCode == 12 && event.modifierFlags.contains(.command) { NSApp.terminate(nil); return nil }
                 return event
             }
         }
-
         window.startPhysics()
     }
 
     func enterGameMode() {
         savedFrame = window.frame
         let sf = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-
         skView = SKView(frame: NSRect(x: 0, y: 0, width: sf.width, height: sf.height))
-        skView?.allowsTransparency = true
-        skView?.ignoresSiblingOrder = true
+        skView?.allowsTransparency = true; skView?.ignoresSiblingOrder = true
 
         gameScene = GameScene(size: CGSize(width: sf.width, height: sf.height))
         gameScene?.gameCallback = { [weak self] cmd in
-            if cmd == "win" { self?.showGameResult("You Win!") }
-            if cmd == "lose" { self?.showGameResult("Game Over") }
+            if cmd == "win" { self?.showResult("You Win!") }
+            if cmd == "lose" { self?.showResult("Game Over") }
         }
-
         skView?.presentScene(gameScene)
-
         window.contentView = skView
         window.setFrame(sf, display: true)
+        window.makeFirstResponder(skView)
     }
 
-    func showGameResult(_ text: String) {
-        let label = SKLabelNode(text: text)
-        label.fontName = "Menlo-Bold"
-        label.fontSize = 48
-        label.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1)
-        label.position = CGPoint(x: gameScene!.size.width / 2, y: gameScene!.size.height / 2 + 30)
-        gameScene?.addChild(label)
+    func showResult(_ text: String) {
+        guard let gs = gameScene, gs.winLayer == nil else { return }
+        let layer = SKNode(); layer.zPosition = 200
+        gs.winLayer = layer
+        gs.addChild(layer)
 
-        let hint = SKLabelNode(text: "[R] Restart  •  [⌘G] Exit")
-        hint.fontName = "Menlo"
-        hint.fontSize = 18
-        hint.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.6)
-        hint.position = CGPoint(x: gameScene!.size.width / 2, y: gameScene!.size.height / 2 - 20)
-        gameScene?.addChild(hint)
+        let bg = SKShapeNode(rect: CGRect(x: 0, y: 0, width: gs.size.width, height: gs.size.height))
+        bg.fillColor = NSColor.black.withAlphaComponent(0.3); bg.strokeColor = .clear
+        layer.addChild(bg)
+
+        let l = SKLabelNode(text: text)
+        l.fontName = "Menlo-Bold"; l.fontSize = 48
+        l.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 1)
+        l.position = CGPoint(x: gs.size.width / 2, y: gs.size.height / 2 + 20)
+        layer.addChild(l)
+
+        let h = SKLabelNode(text: "[R] restart  [\u{2318}G] exit")
+        h.fontName = "Menlo"; h.fontSize = 18
+        h.fontColor = NSColor(red: 0, green: 1, blue: 0.25, alpha: 0.6)
+        h.position = CGPoint(x: gs.size.width / 2, y: gs.size.height / 2 - 30)
+        layer.addChild(h)
     }
 
     func restartGame() {
-        guard gameScene != nil else { return }
-        gameScene?.removeAllChildren()
-        gameScene?.gameEnded = false
-        gameScene?.score = 0
-        gameScene?.ammo = 5
-        gameScene?.targets = []
-        gameScene?.setupSlingshot()
-        gameScene?.setupUI()
-        gameScene?.spawnTargets()
+        guard let gs = gameScene else { return }
+        gs.winLayer?.removeFromParent(); gs.winLayer = nil
+        gs.removeAllChildren()
+        gs.gameEnded = false; gs.score = 0; gs.ammo = 5; gs.targets = []
+        gs.buildSlingshot(); gs.buildUI(); gs.buildTargets()
     }
 
     func exitGameMode() {
-        skView?.presentScene(nil)
-        skView?.removeFromSuperview()
-        skView = nil
-        gameScene = nil
-
+        skView?.presentScene(nil); skView?.removeFromSuperview()
+        skView = nil; gameScene = nil
         window.contentView = label
-        let frame = savedFrame ?? NSRect(x: 100, y: 100, width: 160, height: 30)
-        window.setFrame(frame, display: true)
+        window.setFrame(savedFrame ?? NSRect(x: 100, y: 100, width: 160, height: 30), display: true)
     }
 }
 
